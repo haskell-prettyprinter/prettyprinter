@@ -7,7 +7,7 @@
 
 module Data.Text where
 
-import Prelude hiding (head, length, null, replicate)
+import Prelude hiding (head, last, length, null, replicate)
 import qualified Data.Char
 import qualified Data.List
 
@@ -16,6 +16,7 @@ cons = (:)
 dropWhileEnd = Data.List.dropWhileEnd
 head = Data.List.head
 intercalate = Data.List.intercalate
+last = Data.List.last
 length = Data.List.length :: [Char] -> Int
 lines = Data.List.lines
 map = Data.List.map

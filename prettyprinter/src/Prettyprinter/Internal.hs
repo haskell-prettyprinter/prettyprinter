@@ -1706,74 +1706,95 @@ data SimpleDocStream ann =
 -- See <https://github.com/quchen/prettyprinter/pull/139> for some background
 -- info.
 removeTrailingWhitespace :: SimpleDocStream ann -> SimpleDocStream ann
-removeTrailingWhitespace = go (RecordedWhitespace [] 0)
+removeTrailingWhitespace = clean
   where
-    commitWhitespace
-        :: [Int] -- Withheld lines
+    -- We do not strip whitespace inside annotated documents, since it might
+    -- actually be relevant there.
+    annotated :: Int -> SimpleDocStream ann -> SimpleDocStream ann
+    annotated !annLvl sds = case sds of
+        SFail             -> SFail
+        SEmpty            -> SEmpty
+        SChar c rest      -> SChar c (annotated annLvl rest)
+        SText l text rest -> SText l text (annotated annLvl rest)
+        SLine i rest      -> SLine i (annotated annLvl rest)
+        SAnnPush ann rest -> SAnnPush ann (annotated (annLvl+1) rest)
+        SAnnPop rest
+            | annLvl > 1  -> SAnnPop (annotated (annLvl-1) rest)
+            | otherwise   -> SAnnPop (clean rest)
+
+    -- No whitespace is withheld.
+    clean :: SimpleDocStream ann -> SimpleDocStream ann
+    clean sds = case sds of
+        SFail             -> SFail
+        SEmpty            -> SEmpty
+        SChar c rest
+            | c == ' '    -> withheld 0 0 1 rest
+            | otherwise   -> SChar c (clean rest)
+        SText l text rest
+            | endsInNonSpace text -> SText l text (clean rest)
+            | otherwise   -> spacyText 0 0 0 l text rest
+        SLine i rest      -> withheld 1 i 0 rest
+        SAnnPush ann rest -> SAnnPush ann (annotated 1 rest)
+        SAnnPop _         -> panicAnnPop
+
+    -- Record all spaces/lines encountered, and once proper text starts again,
+    -- release only the necessary ones: all the line breaks, but only the
+    -- indentation of the last one.
+    withheld
+        :: Int -- Withheld lines
+        -> Int -- Indentation of the last withheld line
         -> Int -- Withheld spaces
         -> SimpleDocStream ann
         -> SimpleDocStream ann
-    commitWhitespace is !n sds = case is of
-        []      -> case n of
-                       0 -> sds
-                       1 -> SChar ' ' sds
-                       _ -> SText n (textSpaces n) sds
-        (i:is') -> let !end = SLine (i + n) sds
-                   in prependEmptyLines is' end
-
-    prependEmptyLines :: [Int] -> SimpleDocStream ann -> SimpleDocStream ann
-    prependEmptyLines is sds0 = foldr (\_ sds -> SLine 0 sds) sds0 is
-
-    go :: WhitespaceStrippingState -> SimpleDocStream ann -> SimpleDocStream ann
-    -- We do not strip whitespace inside annotated documents, since it might
-    -- actually be relevant there.
-    go annLevel@(AnnotationLevel annLvl) = \sds -> case sds of
+    withheld !nLines !indentation !nSpaces sds = case sds of
         SFail             -> SFail
-        SEmpty            -> SEmpty
-        SChar c rest      -> SChar c (go annLevel rest)
-        SText l text rest -> SText l text (go annLevel rest)
-        SLine i rest      -> SLine i (go annLevel rest)
-        SAnnPush ann rest -> let !annLvl' = annLvl+1
-                             in SAnnPush ann (go (AnnotationLevel annLvl') rest)
-        SAnnPop rest
-            | annLvl > 1  -> let !annLvl' = annLvl-1
-                             in SAnnPop (go (AnnotationLevel annLvl') rest)
-            | otherwise   -> SAnnPop (go (RecordedWhitespace [] 0) rest)
-    -- Record all spaces/lines encountered, and once proper text starts again,
-    -- release only the necessary ones.
-    go (RecordedWhitespace withheldLines withheldSpaces) = \sds -> case sds of
-        SFail -> SFail
-        SEmpty -> prependEmptyLines withheldLines SEmpty
+        SEmpty            -> emptyLines nLines SEmpty
         SChar c rest
-            | c == ' ' -> go (RecordedWhitespace withheldLines (withheldSpaces+1)) rest
-            | otherwise -> commitWhitespace
-                               withheldLines
-                               withheldSpaces
-                               (SChar c (go (RecordedWhitespace [] 0) rest))
-        SText textLength text rest ->
-            let stripped = T.dropWhileEnd (== ' ') text
-                strippedLength = T.length stripped
-                trailingLength = textLength - strippedLength
-                isOnlySpace = strippedLength == 0
-            in if isOnlySpace
-                then go (RecordedWhitespace withheldLines (withheldSpaces + textLength)) rest
-                else commitWhitespace
-                        withheldLines
-                        withheldSpaces
-                        (SText strippedLength
-                               stripped
-                               (go (RecordedWhitespace [] trailingLength) rest))
-        SLine i rest -> go (RecordedWhitespace (i:withheldLines) 0) rest
-        SAnnPush ann rest -> commitWhitespace
-                                 withheldLines
-                                 withheldSpaces
-                                 (SAnnPush ann (go (AnnotationLevel 1) rest))
-        SAnnPop _ -> error "Tried skipping spaces in unannotated data! Please report this as a bug in 'prettyprinter'."
+            | c == ' '    -> withheld nLines indentation (nSpaces+1) rest
+            | otherwise   -> commit nLines indentation nSpaces (SChar c (clean rest))
+        SText l text rest
+            | endsInNonSpace text -> commit nLines indentation nSpaces (SText l text (clean rest))
+            | otherwise   -> spacyText nLines indentation nSpaces l text rest
+        SLine i rest      -> withheld (nLines+1) i 0 rest
+        SAnnPush ann rest -> commit nLines indentation nSpaces (SAnnPush ann (annotated 1 rest))
+        SAnnPop _         -> panicAnnPop
 
-data WhitespaceStrippingState
-    = AnnotationLevel !Int
-    | RecordedWhitespace [Int] !Int
-      -- ^ [Newline with indentation i] Spaces
+    -- Most texts need no stripping, so this test keeps them off the slow path.
+    endsInNonSpace text = not (T.null text) && T.last text /= ' '
+
+    -- A text that is empty or ends in a space.
+    spacyText
+        :: Int -- Withheld lines
+        -> Int -- Indentation of the last withheld line
+        -> Int -- Withheld spaces
+        -> Int -- Length of the text
+        -> Text
+        -> SimpleDocStream ann
+        -> SimpleDocStream ann
+    spacyText nLines indentation nSpaces textLength text rest
+        | T.null stripped = withheld nLines indentation (nSpaces + textLength) rest
+        | otherwise       = commit nLines indentation nSpaces
+                                (SText strippedLength
+                                       stripped
+                                       (withheld 0 0 (textLength - strippedLength) rest))
+      where
+        stripped = T.dropWhileEnd (== ' ') text
+        strippedLength = T.length stripped
+
+    commit :: Int -> Int -> Int -> SimpleDocStream ann -> SimpleDocStream ann
+    commit !nLines !indentation !nSpaces sds
+        | nLines == 0 = case nSpaces of
+            0 -> sds
+            1 -> SChar ' ' sds
+            _ -> SText nSpaces (textSpaces nSpaces) sds
+        | otherwise = emptyLines (nLines-1) (SLine (indentation + nSpaces) sds)
+
+    emptyLines :: Int -> SimpleDocStream ann -> SimpleDocStream ann
+    emptyLines !n sds
+        | n <= 0    = sds
+        | otherwise = emptyLines (n-1) (SLine 0 sds)
+
+    panicAnnPop = error "Tried skipping spaces in unannotated data! Please report this as a bug in 'prettyprinter'."
 
 
 
