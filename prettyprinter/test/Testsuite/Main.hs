@@ -8,18 +8,24 @@ module Main (main) where
 
 
 
-import           Control.Exception     (evaluate)
+import           Control.Exception     (bracket, evaluate)
 import qualified Data.ByteString.Lazy  as BSL
 import qualified Data.Text             as T
+import qualified Data.Text.IO          as T
+import qualified Data.Text.Lazy        as TL
 import           Data.Text.PgpWordlist
 import           Data.Word
+import           System.Directory      (getTemporaryDirectory, removeFile)
+import           System.IO
 import           System.Timeout        (timeout)
 
 import           Prettyprinter
 import qualified Prettyprinter.Internal as Internal
 import           Prettyprinter.Internal.Debug
+import           Prettyprinter.Render.String (renderString)
 import           Prettyprinter.Render.Text
-import           Prettyprinter.Render.Util.StackMachine (renderSimplyDecorated)
+import qualified Prettyprinter.Render.Util.SimpleDocTree as Tree
+import           Prettyprinter.Render.Util.StackMachine (renderSimplyDecorated, renderSimplyDecoratedA)
 
 import Test.QuickCheck.Instances.Text ()
 import Test.Tasty
@@ -58,6 +64,18 @@ tests = testGroup "Tests"
                    fillSepPerformance
         , testCase "Issue 205"
                    issue205
+        ]
+    , testGroup "Renderers"
+        [ testGroup "Blank lines are not indented (#139)"
+            [ testCase name (blankLinesAreNotIndented render)
+            | (name, render) <- renderers ]
+        , testGroup "An annotation makes a line non-blank"
+            [ testCase name (annotationsAreContent render)
+            | (name, render) <- renderers ]
+        , testProperty "All renderers produce the same text"
+                       renderersAgree
+        , testCase "A line break is rendered without forcing the rest of the stream"
+                   lineBreakIsRenderedLazily
         ]
     , testGroup "Regression tests"
         [ testCase "layoutSmart: softline behaves like a newline (#49)"
@@ -336,6 +354,60 @@ issue205 = do
     timeout 1000000 (evaluate t) >>= \t' -> case t' of
       Nothing -> assertFailure "Timeout!"
       Just _success -> pure ()
+
+-- | The renderers of this package, with annotations rendered as nothing.
+renderers :: [(String, SimpleDocStream ann -> IO T.Text)]
+renderers =
+    [ ("renderStrict", pure . renderStrict)
+    , ("renderLazy", pure . TL.toStrict . renderLazy)
+    , ("renderIO", renderIOToText)
+    , ("renderString", pure . T.pack . renderString)
+    , ("StackMachine.renderSimplyDecorated", pure . renderSimplyDecorated id mempty mempty)
+    , ("StackMachine.renderSimplyDecoratedA", renderSimplyDecoratedA pure (pure mempty) (pure mempty))
+    , ("SimpleDocTree.renderSimplyDecorated", pure . Tree.renderSimplyDecorated id (\_ x -> x) . Tree.treeForm)
+    , ("SimpleDocTree.renderSimplyDecoratedA", Tree.renderSimplyDecoratedA pure (\_ x -> x) . Tree.treeForm)
+    ]
+
+renderIOToText :: SimpleDocStream ann -> IO T.Text
+renderIOToText sdoc = do
+    dir <- getTemporaryDirectory
+    bracket (openTempFile dir "prettyprinter-testsuite")
+            (\(path, h) -> hClose h >> removeFile path)
+            (\(_, h) -> do
+                hSetEncoding h utf8
+                renderIO h sdoc
+                hSeek h AbsoluteSeek 0
+                T.hGetContents h)
+
+blankLinesAreNotIndented :: (SimpleDocStream () -> IO T.Text) -> Assertion
+blankLinesAreNotIndented render = do
+    let doc :: Doc ()
+        doc = indent 1 ("x" <> hardline <> hardline <> "y" <> hardline)
+        sdoc = layoutPretty (LayoutOptions Unbounded) doc
+    assertEqual "stream" (SChar ' ' (SChar 'x' (SLine 1 (SLine 1 (SChar 'y' (SLine 1 SEmpty)))))) sdoc
+    rendered <- render sdoc
+    assertEqual "rendered" " x\n\n y\n" rendered
+
+-- The annotation may be about the whitespace, see 'removeTrailingWhitespace'.
+annotationsAreContent :: (SimpleDocStream () -> IO T.Text) -> Assertion
+annotationsAreContent render = do
+    rendered <- render (SChar 'x' (SLine 2 (SAnnPush () (SAnnPop (SLine 2 SEmpty)))))
+    assertEqual "" "x\n  \n" rendered
+
+renderersAgree :: Property
+renderersAgree
+  = forAllShow (arbitrary :: Gen (Doc Int)) (show . diag) (\doc ->
+    forAll arbitrary (\layouter -> ioProperty (do
+        let sdoc = layout layouter doc
+        outputs <- traverse (\(name, render) -> (,) name <$> render sdoc) renderers
+        pure (conjoin [ counterexample name (rendered === renderStrict sdoc)
+                      | (name, rendered) <- outputs ]))))
+
+lineBreakIsRenderedLazily :: Assertion
+lineBreakIsRenderedLazily
+  = let sdoc :: SimpleDocStream ()
+        sdoc = SChar 'x' (SLine 2 (error "forced the stream behind the line break"))
+    in assertEqual "" "x\n" (take 2 (renderString sdoc))
 
 regressionLayoutSmartSoftline :: Assertion
 regressionLayoutSmartSoftline

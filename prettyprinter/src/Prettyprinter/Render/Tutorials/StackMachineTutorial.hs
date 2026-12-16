@@ -88,7 +88,8 @@ renderStackMachine = \sds -> case sds of
         renderStackMachine x
     SLine i x -> do
         writeOutput (TLB.singleton '\n')
-        writeOutput (TLB.fromText (textSpaces i))
+        -- No indentation on blank lines: it would be trailing whitespace.
+        writeOutput (TLB.fromText (textSpaces (lineIndentation i x)))
         renderStackMachine x
     SAnnPush s x -> do
         pushStyle s

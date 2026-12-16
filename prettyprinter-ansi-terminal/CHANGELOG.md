@@ -1,3 +1,10 @@
+# Unreleased
+
+- `renderLazy`, `renderStrict` and `renderIO` no longer print the indentation
+  of blank lines. `prettyprinter` has stopped removing it from the
+  `SimpleDocStream`, see
+  [#205](https://github.com/quchen/prettyprinter/issues/205).
+
 # [1.1.4] – April 2026
 
 - [Add `text` flag](https://github.com/quchen/prettyprinter/pull/279)

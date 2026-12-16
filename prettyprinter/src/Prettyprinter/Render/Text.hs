@@ -55,7 +55,7 @@ renderLazy = TLB.toLazyText . go
         SEmpty             -> mempty
         SChar c rest       -> TLB.singleton c <> go rest
         SText _l t rest    -> TLB.fromText t <> go rest
-        SLine i rest       -> TLB.singleton '\n' <> (TLB.fromText (textSpaces i) <> go rest)
+        SLine i rest       -> TLB.singleton '\n' <> (TLB.fromText (textSpaces (lineIndentation i rest)) <> go rest)
         SAnnPush _ann rest -> go rest
         SAnnPop rest       -> go rest
 
@@ -87,7 +87,9 @@ renderIO h = go
         SText _ t rest     -> do T.hPutStr h t
                                  go rest
         SLine n rest       -> do hPutChar h '\n'
-                                 T.hPutStr h (textSpaces n)
+                                 case lineIndentation n rest of
+                                     0 -> pure ()
+                                     i -> T.hPutStr h (textSpaces i)
                                  go rest
         SAnnPush _ann rest -> go rest
         SAnnPop rest       -> go rest

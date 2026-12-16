@@ -108,7 +108,7 @@ displayDecorated decor sd = go id id [] sd ""
     go s d []              SEmpty           = d . s
     go s d stk             (SChar c x)      = go (s . showChar c) d stk x
     go s d stk             (SText _ str x)  = go (s . showString (T.unpack str)) d stk x
-    go s d stk             (SLine ind x)    = go (s . showString ('\n':replicate ind ' ')) d stk x
+    go s d stk             (SLine ind x)    = go (s . showString ('\n':replicate (lineIndentation ind x) ' ')) d stk x
     go s d stk             (SAnnPush ann x) = go id (decor ann) ((s, d):stk) x
     go s d ((sf', d'):stk) (SAnnPop x)      = let formatted = d (s "")
                                               in go (sf' . showString formatted) d' stk x
@@ -124,7 +124,7 @@ displayDecoratedA str start end sd = go [] sd
     go []        SEmpty           = pure mempty
     go stk       (SChar c x)      = str [c] <++> go stk x
     go stk       (SText _ s x)    = str (T.unpack s) <++> go stk x
-    go stk       (SLine ind x)    = str ('\n' : replicate ind ' ') <++> go stk x
+    go stk       (SLine ind x)    = str ('\n' : replicate (lineIndentation ind x) ' ') <++> go stk x
     go stk       (SAnnPush ann x) = start ann <++> go (ann:stk) x
     go (ann:stk) (SAnnPop x)      = end ann <++> go stk x
 
@@ -134,6 +134,14 @@ displayDecoratedA str start end sd = go [] sd
     go _ SFail        = panicUncaughtFail
 
     (<++>) = liftA2 mappend
+
+-- | The indentation to print for @'SLine' i rest@: none if the line is
+-- blank, since that would be trailing whitespace.
+lineIndentation :: Int -> SimpleDoc a -> Int
+lineIndentation i rest = case rest of
+    SEmpty  -> 0
+    SLine{} -> 0
+    _       -> i
 
 type SpanList a = [(Int, Int, a)]
 
@@ -145,7 +153,8 @@ displaySpans sd = go 0 [] sd
     go i stk                (SChar c x)      = let (str, spans) = go (i+1) stk x
                                                in (c:str, spans)
     go i stk                (SText l s x)    = mapFst (T.unpack s ++) (go (i + l) stk x)
-    go i stk                (SLine ind x)    = mapFst (('\n':replicate ind ' ') ++) (go (1+i+ind) stk x)
+    go i stk                (SLine ind x)    = let ind' = lineIndentation ind x
+                                               in mapFst (('\n':replicate ind' ' ') ++) (go (1+i+ind') stk x)
     go i stk                (SAnnPush ann x) = go i ((i, ann):stk) x
     go i ((start, ann):stk) (SAnnPop x)      = mapSnd ((start, i-start, ann) :) (go i stk x)
 
@@ -167,6 +176,6 @@ displayIO h simpleDoc = go simpleDoc
      go SEmpty         = pure ()
      go (SChar c x)    = hPutChar h c >> go x
      go (SText _ s x)  = T.hPutStr h s >> go x
-     go (SLine i x)    = hPutStr h ('\n':replicate i ' ') >> go x
+     go (SLine i x)    = hPutStr h ('\n':replicate (lineIndentation i x) ' ') >> go x
      go (SAnnPush _ x) = go x
      go (SAnnPop x)    = go x

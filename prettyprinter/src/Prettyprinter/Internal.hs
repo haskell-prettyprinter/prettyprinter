@@ -80,7 +80,7 @@ module Prettyprinter.Internal (
     renderShowS,
 
     -- * Internal helpers
-    spaces, textSpaces
+    spaces, textSpaces, lineIndentation
 ) where
 
 
@@ -1680,7 +1680,10 @@ data SimpleDocStream ann =
     -- | 'T.length' is /O(n)/, so we cache it in the 'Int' field.
     | SText !Int !Text (SimpleDocStream ann)
 
-    -- | @Int@ = indentation level for the (next) line
+    -- | @Int@ = indentation level for the (next) line.
+    --
+    -- A renderer should not print the indentation if the line is blank, i.e.
+    -- if an 'SLine' or 'SEmpty' follows: it would be trailing whitespace.
     | SLine !Int (SimpleDocStream ann)
 
     -- | Add an annotation to the remaining document.
@@ -1700,11 +1703,10 @@ data SimpleDocStream ann =
 -- whitespace, for example a renderer that colors the background of trailing
 -- whitespace, as e.g. @git diff@ can be configured to do.
 --
--- /Historical note:/ Since v1.7.0, 'layoutPretty' and 'layoutSmart' avoid
--- producing the trailing whitespace that was the original motivation for
--- creating 'removeTrailingWhitespace'.
--- See <https://github.com/quchen/prettyprinter/pull/139> for some background
--- info.
+-- The renderers in this package do not print the indentation of blank lines,
+-- so with them this function is only needed for space characters that are
+-- part of the document. A renderer that prints the indentation of every
+-- 'SLine' needs it for blank lines within 'nest' or 'align', too.
 removeTrailingWhitespace :: SimpleDocStream ann -> SimpleDocStream ann
 removeTrailingWhitespace = go (RecordedWhitespace [] 0)
   where
@@ -2235,6 +2237,26 @@ SimpleDocStream, trace how an SFail ends up there:
 So once a SimpleDocStream reaches selectNicer, any SFail in it must
 appear before the first linebreak – any other SFail would have been
 detected and rejected in a previous iteration.
+
+
+Note [Indentation of blank lines]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Indentation on an otherwise blank line would be trailing whitespace (#139).
+
+The layouters cannot leave it out. Whether a line is blank depends on the
+stream behind the SLine, and 'best' must not look at that while it builds the
+SLine: forcing the stream forces the layout decisions in it, each of which
+looks ahead to the next line break. layoutPretty would have to lay out the
+whole document before the first character is available, and layoutSmart,
+which forces both alternatives of a Union, would need exponential time (#205).
+
+So an SLine always carries the full indentation, and the renderers leave it
+out when they find SEmpty or another SLine next. That lookahead is harmless:
+all layout decisions before that point have been made, and the renderer is
+about to force the next element anyway. See 'lineIndentation'.
+
+SAnnPush and SAnnPop count as content, since an annotation may be about the
+whitespace, see 'removeTrailingWhitespace'.
 -}
 
 
@@ -2295,9 +2317,18 @@ renderShowS = \sds -> case sds of
     SEmpty       -> id
     SChar c x    -> showChar c . renderShowS x
     SText _l t x -> showString (T.unpack t) . renderShowS x
-    SLine i x    -> showString ('\n' : replicate i ' ') . renderShowS x
+    SLine i x    -> showString ('\n' : replicate (lineIndentation i x) ' ') . renderShowS x
     SAnnPush _ x -> renderShowS x
     SAnnPop x    -> renderShowS x
+
+-- | The indentation that a renderer should print for @'SLine' i rest@: none
+-- if the line is blank.
+-- See Note [Indentation of blank lines].
+lineIndentation :: Int -> SimpleDocStream ann -> Int
+lineIndentation i rest = case rest of
+    SEmpty  -> 0
+    SLine{} -> 0
+    _       -> i
 
 
 -- | A utility for producing indentation etc.

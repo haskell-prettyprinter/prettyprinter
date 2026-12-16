@@ -176,7 +176,9 @@ nextToken = UniqueParser (\sds -> case sds of
     SEmpty            -> empty
     SChar c rest      -> Just (TokChar c      , rest)
     SText l t rest    -> Just (TokText l t    , rest)
-    SLine i rest      -> Just (TokLine i      , rest)
+    -- See Note [Indentation of blank lines] in Prettyprinter.Internal.
+    SLine i rest      -> let i' = lineIndentation i rest
+                         in i' `seq` Just (TokLine i' , rest)
     SAnnPush ann rest -> Just (TokAnnPush ann , rest)
     SAnnPop rest      -> Just (TokAnnPop      , rest) )
 

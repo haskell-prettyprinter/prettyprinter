@@ -1,3 +1,18 @@
+# Unreleased
+
+- The renderers no longer print the indentation of blank lines.
+  * The layout algorithms have stopped removing it from the
+    `SimpleDocStream`, as part of the fix for
+    [#205](https://github.com/quchen/prettyprinter/issues/205). With the
+    renderers in this package the output is still free of this kind of
+    trailing whitespace.
+  * Custom renderers that print the indentation of every `SLine` produce
+    trailing whitespace on blank lines again, as before v1.7.0. They should
+    skip the indentation if the next element is an `SLine` or `SEmpty`, or
+    process the stream with `removeTrailingWhitespace`. Renderers built on
+    `renderSimplyDecorated`, `renderSimplyDecoratedA` or `treeForm` are not
+    affected.
+
 # [1.7.2] – April 2026
 
 - [Add `PrettyAnn` type class](https://github.com/quchen/prettyprinter/pull/256)

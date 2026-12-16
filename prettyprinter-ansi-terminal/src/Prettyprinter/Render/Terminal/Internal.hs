@@ -148,7 +148,7 @@ renderLazy =
             SEmpty -> mempty
             SChar c rest -> TLB.singleton c <> go s rest
             SText _ t rest -> TLB.fromText t <> go s rest
-            SLine i rest -> TLB.singleton '\n' <> TLB.fromText (T.replicate i " ") <> go s rest
+            SLine i rest -> TLB.singleton '\n' <> TLB.fromText (T.replicate (lineIndentation i rest) (T.singleton ' ')) <> go s rest
             SAnnPush style rest ->
                 let currentStyle = unsafePeek s
                     newStyle = style <> currentStyle
@@ -204,7 +204,9 @@ renderIO h sdoc = do
                 go rest
             SLine i rest -> do
                 hPutChar h '\n'
-                T.hPutStr h (T.replicate i (T.singleton ' '))
+                case lineIndentation i rest of
+                    0 -> pure ()
+                    n -> T.hPutStr h (T.replicate n (T.singleton ' '))
                 go rest
             SAnnPush style rest -> do
                 currentStyle <- unsafePeek
@@ -222,6 +224,14 @@ renderIO h sdoc = do
         []  -> panicStyleStackFullyConsumed
         [_] -> pure ()
         xs  -> panicStyleStackNotFullyConsumed (length xs)
+
+-- | The indentation to print for @'SLine' i rest@: none if the line is
+-- blank, since that would be trailing whitespace.
+lineIndentation :: Int -> SimpleDocStream ann -> Int
+lineIndentation i rest = case rest of
+    SEmpty  -> 0
+    SLine{} -> 0
+    _       -> i
 
 panicStyleStackFullyConsumed :: void
 panicStyleStackFullyConsumed
