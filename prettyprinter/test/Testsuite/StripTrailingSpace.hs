@@ -11,10 +11,12 @@ import           Data.Text (Text)
 import qualified Data.Text as T
 
 import Prettyprinter
+import Prettyprinter.Render.Text
 import Prettyprinter.Render.Util.StackMachine
 
 import Test.Tasty
 import Test.Tasty.HUnit
+import Test.Tasty.QuickCheck
 
 
 
@@ -58,7 +60,36 @@ testStripTrailingSpace = testGroup "Stripping trailing space"
                (testStripping ("A " <> annotate () ("nested   " <> annotate () "annotation ") <> "and some trailing space again  " <> "  "))
     , testCase "Stress test"
                (testStripping (nest 4 (vcat ["Stress test", "", "" <> annotate () "hello ", "", "world " <> "   ", annotate () "", "", "end"])))
+    , testProperty "Agrees with stripping the rendered text"
+                   strippingAgreesWithTextApi
     ]
+
+strippingAgreesWithTextApi :: Property
+strippingAgreesWithTextApi = forAll unannotatedStream (\sds ->
+    let stripped = removeTrailingWhitespace sds
+    in renderStrict stripped === stripLines (renderStrict sds)
+       .&&. counterexample ("Wrong text length in " ++ show stripped)
+                           (textLengthsAreCorrect stripped))
+  where
+    stripLines = unlines' . map (T.dropWhileEnd (== ' ')) . T.splitOn "\n"
+
+    textLengthsAreCorrect sds = case sds of
+        SFail           -> True
+        SEmpty          -> True
+        SChar _ rest    -> textLengthsAreCorrect rest
+        SText l t rest  -> l == T.length t && textLengthsAreCorrect rest
+        SLine _ rest    -> textLengthsAreCorrect rest
+        SAnnPush _ rest -> textLengthsAreCorrect rest
+        SAnnPop rest    -> textLengthsAreCorrect rest
+
+-- | Streams with plenty of spaces in all the places where they can occur.
+unannotatedStream :: Gen (SimpleDocStream ())
+unannotatedStream = foldr ($) SEmpty <$> listOf element
+  where
+    element = oneof
+        [ SChar <$> elements " x"
+        , (\t -> SText (T.length t) t) <$> elements ["", " ", "  ", "x", "x ", " x", "x  x", "x  "]
+        , SLine <$> choose (0, 3) ]
 
 testStripping :: Doc ann -> Assertion
 testStripping doc = case hasTrailingWhitespace (render removeTrailingWhitespace doc) of
