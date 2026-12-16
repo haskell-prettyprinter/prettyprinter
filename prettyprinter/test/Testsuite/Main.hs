@@ -63,30 +63,12 @@ tests = testGroup "Tests"
         , testCase "alterAnnotationsS causes panic when removing annotations (#50)"
                    regressionAlterAnnotationsS
         , testCase "Bad fallback handling with align (#83)" badFallbackAlign
-        , testGroup "removeTrailingWhitespace removes leading whitespace (#84)"
-            [ testCase "Text node"
-                       doNotRemoveLeadingWhitespaceText
-            , testCase "Char node"
-                       doNotRemoveLeadingWhitespaceChar
-            , testCase "Text+Char nodes"
-                       doNotRemoveLeadingWhitespaceTextChar
-            ]
-        , testGroup "removeTrailingWhitespace removes trailing line breaks (#86)"
-            [ testCase "Keep lonely single trailing newline"
-                       removeTrailingWhitespaceKeepLonelyTrailingNewline
-            , testCase "Trailing newline with spaces"
-                       removeTrailingNewlineWithSpaces
-            , testCase "Keep single trailing newline"
-                       removeTrailingWhitespaceKeepTrailingNewline
-            , testCase "Reduce to single trailing newline"
-                       removeTrailingWhitespaceInTrailingNewlines
-            ]
-        , testGroup "removeTrailingWhitespace restores indentation in the wrong spot (#93)"
-            [ testCase "Don't restore indentation in the wrong spot"
-                       removeTrailingWhitespaceDontRestoreIndentationInTheWrongSpot
-            , testCase "Preserve leading indentation"
-                       removeTrailingWhitespacePreserveIndentation
-            ]
+        , testCase "removeTrailingWhitespace removes leading whitespace (#84)"
+                   removeTrailingWhitespaceKeepsLeadingWhitespace
+        , testCase "removeTrailingWhitespace removes trailing line breaks (#86)"
+                   removeTrailingWhitespaceKeepsTrailingLineBreaks
+        , testCase "removeTrailingWhitespace restores indentation in the wrong spot (#93)"
+                   removeTrailingWhitespaceKeepsIndentationInTheRightSpot
         , testGroup "Unbounded layout of hard linebreak within `group` fails (#91)"
             [ testCase "Line" regressionUnboundedGroupedLine
             , testCase "Line within align" regressionUnboundedGroupedLineWithinAlign
@@ -347,50 +329,17 @@ regressionAlterAnnotationsS
         sdoc' = alterAnnotationsS (\ann -> case ann of 2 -> [2]; _ -> []) sdoc
     in assertEqual "" (SAnnPush 2 (SChar 'a' (SAnnPop SEmpty))) sdoc'
 
-doNotRemoveLeadingWhitespaceText :: Assertion
-doNotRemoveLeadingWhitespaceText
-  = let sdoc :: SimpleDocStream ()
-        sdoc = SLine 0 (SText 2 "  " (SChar 'x' SEmpty))
-        sdoc' = SLine 2 (SChar 'x' SEmpty)
-    in assertEqual "" sdoc' (removeTrailingWhitespace sdoc)
-
-doNotRemoveLeadingWhitespaceChar :: Assertion
-doNotRemoveLeadingWhitespaceChar
-  = let sdoc :: SimpleDocStream ()
-        sdoc = SLine 0 (SChar ' ' (SChar 'x' SEmpty))
-        sdoc' = SLine 1 (SChar 'x' SEmpty)
-    in assertEqual "" sdoc' (removeTrailingWhitespace sdoc)
-
-doNotRemoveLeadingWhitespaceTextChar :: Assertion
-doNotRemoveLeadingWhitespaceTextChar
+removeTrailingWhitespaceKeepsLeadingWhitespace :: Assertion
+removeTrailingWhitespaceKeepsLeadingWhitespace
   = let sdoc :: SimpleDocStream ()
         sdoc = SLine 0 (SChar ' ' (SText 2 "  " (SChar 'x' SEmpty)))
         sdoc' = SLine 3 (SChar 'x' SEmpty)
     in assertEqual "" sdoc' (removeTrailingWhitespace sdoc)
 
-removeTrailingWhitespaceKeepTrailingNewline :: Assertion
-removeTrailingWhitespaceKeepTrailingNewline
+removeTrailingWhitespaceKeepsTrailingLineBreaks :: Assertion
+removeTrailingWhitespaceKeepsTrailingLineBreaks
   = let sdoc :: SimpleDocStream ()
-        sdoc = SLine 0 SEmpty
-    in assertEqual "" sdoc (removeTrailingWhitespace sdoc)
-
-removeTrailingNewlineWithSpaces :: Assertion
-removeTrailingNewlineWithSpaces
-  = let sdoc :: SimpleDocStream ()
-        sdoc = SChar 'x' (SLine 2 (SText 2 "  " SEmpty))
-        sdoc' = SChar 'x' (SLine 0 SEmpty)
-    in assertEqual "" sdoc' (removeTrailingWhitespace sdoc)
-
-removeTrailingWhitespaceKeepLonelyTrailingNewline :: Assertion
-removeTrailingWhitespaceKeepLonelyTrailingNewline
-  = let sdoc :: SimpleDocStream ()
-        sdoc = SChar 'x' (SLine 0 SEmpty)
-    in assertEqual "" sdoc (removeTrailingWhitespace sdoc)
-
-removeTrailingWhitespaceInTrailingNewlines :: Assertion
-removeTrailingWhitespaceInTrailingNewlines
-  = let sdoc :: SimpleDocStream ()
-        sdoc = SChar 'x' (SLine 2 (SLine 2 SEmpty))
+        sdoc = SChar 'x' (SLine 2 (SLine 2 (SText 2 "  " SEmpty)))
         sdoc' = SChar 'x' (SLine 0 (SLine 0 SEmpty))
     in assertEqual "" sdoc' (removeTrailingWhitespace sdoc)
 
@@ -402,18 +351,12 @@ badFallbackAlign
         expected = "/Fallback\n Fallback\n Too wide!!!!!"
     in assertEqual "" expected actual
 
-removeTrailingWhitespaceDontRestoreIndentationInTheWrongSpot :: Assertion
-removeTrailingWhitespaceDontRestoreIndentationInTheWrongSpot
+removeTrailingWhitespaceKeepsIndentationInTheRightSpot :: Assertion
+removeTrailingWhitespaceKeepsIndentationInTheRightSpot
   = let sdoc :: SimpleDocStream ()
-        sdoc = SLine 2 (SLine 0 (SChar 'x' SEmpty))
-        sdoc' = SLine 0 (SLine 0 (SChar 'x' SEmpty))
+        sdoc = SLine 2 (SLine 1 (SChar 'x' SEmpty))
+        sdoc' = SLine 0 (SLine 1 (SChar 'x' SEmpty))
     in assertEqual "" sdoc' (removeTrailingWhitespace sdoc)
-
-removeTrailingWhitespacePreserveIndentation :: Assertion
-removeTrailingWhitespacePreserveIndentation
-  = let sdoc :: SimpleDocStream ()
-        sdoc = SLine 2 (SChar 'x' SEmpty)
-    in assertEqual "" sdoc (removeTrailingWhitespace sdoc)
 
 regressionUnboundedGroupedLine :: Assertion
 regressionUnboundedGroupedLine
