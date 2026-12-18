@@ -18,11 +18,12 @@ module Prettyprinter.Render.Terminal.Internal (
     bgColor, bgColorDull,
 
     -- ** Font style
-    bold, italicized, underlined,
+    bold, faint, italicized, underlined,
 
     -- ** Internal markers
     Intensity(..),
     Bold(..),
+    Faint(..),
     Underlined(..),
     Italicized(..),
 
@@ -80,6 +81,7 @@ data Layer = Foreground | Background
     deriving (Eq, Ord, Show)
 
 data Bold       = Bold       deriving (Eq, Ord, Show)
+data Faint      = Faint      deriving (Eq, Ord, Show)
 data Underlined = Underlined deriving (Eq, Ord, Show)
 data Italicized = Italicized deriving (Eq, Ord, Show)
 
@@ -102,6 +104,10 @@ bgColorDull c =  mempty { ansiBackground = Just (Dull, c) }
 -- | Render in __bold__.
 bold :: AnsiStyle
 bold = mempty { ansiBold = Just Bold }
+
+-- | Render with faint (decreased / dimmed) intensity (@SGR 2@).
+faint :: AnsiStyle
+faint = mempty { ansiFaint = Just Faint }
 
 -- | Render in /italics/.
 italicized :: AnsiStyle
@@ -130,6 +136,16 @@ underlined = mempty { ansiUnderlining = Just Underlined }
 -- >>> render doc
 -- \e[0;91mred \e[0;94;4mblue+u \e[0;94;1;4mbold\e[0;94;4m blue+u\e[0;91m
 --     red\e[0m
+--
+-- Bold and faint share the ANSI console-intensity attribute, so the inner
+-- annotation wins when nested:
+--
+-- >>> render (annotate bold ("bold" <+> annotate faint "faint" <+> "bold"))
+-- \e[0;1mbold \e[0;2mfaint\e[0;1m bold\e[0m
+-- >>> render (annotate faint ("faint" <+> annotate bold "bold" <+> "faint"))
+-- \e[0;2mfaint \e[0;1mbold\e[0;2m faint\e[0m
+-- >>> render (annotate (faint <> colorDull Green <> bgColor Black <> italicized <> underlined) "styled")
+-- \e[0;32;100;2;3;4mstyled\e[0m
 --
 -- Run the above via @echo -e '...'@ in your terminal to see the coloring.
 renderLazy :: SimpleDocStream AnsiStyle -> TL.Text
@@ -258,13 +274,14 @@ data AnsiStyle = SetAnsiStyle
     { ansiForeground  :: Maybe (Intensity, Color) -- ^ Set the foreground color, or keep the old one.
     , ansiBackground  :: Maybe (Intensity, Color) -- ^ Set the background color, or keep the old one.
     , ansiBold        :: Maybe Bold               -- ^ Switch on boldness, or don’t do anything.
+    , ansiFaint       :: Maybe Faint              -- ^ Switch on faint/dim intensity, or don’t do anything.
     , ansiItalics     :: Maybe Italicized         -- ^ Switch on italics, or don’t do anything.
     , ansiUnderlining :: Maybe Underlined         -- ^ Switch on underlining, or don’t do anything.
     } deriving (Eq, Ord, Show)
 
 -- | Keep the first decision for each of foreground color, background color,
--- boldness, italication, and underlining. If a certain style is not set, the
--- terminal’s default will be used.
+-- console intensity (bold or faint), italication, and underlining. If a certain
+-- style is not set, the terminal’s default will be used.
 --
 -- Example:
 --
@@ -273,30 +290,44 @@ data AnsiStyle = SetAnsiStyle
 -- @
 --
 -- is red because the first color wins, and not bold because (or if) that’s the
--- terminal’s default.
+-- terminal’s default. Likewise, @'faint' '<>' 'bold'@ is faint and
+-- @'bold' '<>' 'faint'@ is bold.
 instance Semigroup AnsiStyle where
     cs1 <> cs2 = SetAnsiStyle
         { ansiForeground  = ansiForeground  cs1 <|> ansiForeground  cs2
         , ansiBackground  = ansiBackground  cs1 <|> ansiBackground  cs2
-        , ansiBold        = ansiBold        cs1 <|> ansiBold        cs2
+        , ansiBold        = if hasIntensity cs1 then ansiBold  cs1 else ansiBold  cs2
+        , ansiFaint       = if hasIntensity cs1 then ansiFaint cs1 else ansiFaint cs2
         , ansiItalics     = ansiItalics     cs1 <|> ansiItalics     cs2
         , ansiUnderlining = ansiUnderlining cs1 <|> ansiUnderlining cs2 }
+      where
+        hasIntensity cs = isJust (ansiBold cs) || isJust (ansiFaint cs)
 
 -- | 'mempty' does nothing, which is equivalent to inheriting the style of the
 -- surrounding doc, or the terminal’s default if no style has been set yet.
 instance Monoid AnsiStyle where
-    mempty = SetAnsiStyle Nothing Nothing Nothing Nothing Nothing
+    mempty = SetAnsiStyle Nothing Nothing Nothing Nothing Nothing Nothing
     mappend = (<>)
+
+-- $
+-- >>> let intensities = [mempty, bold, faint]
+-- >>> all (\(a, b, c) -> (a <> b) <> c == a <> (b <> c)) [(a, b, c) | a <- intensities, b <- intensities, c <- intensities]
+-- True
+-- >>> all (\a -> mempty <> a == a && a <> mempty == a) intensities
+-- True
+-- >>> bold <> faint == bold && faint <> bold == faint
+-- True
 
 styleToRawText :: AnsiStyle -> Text
 styleToRawText = T.pack . ANSI.setSGRCode . stylesToSgrs
   where
     stylesToSgrs :: AnsiStyle -> [ANSI.SGR]
-    stylesToSgrs (SetAnsiStyle fg bg b i u) = catMaybes
+    stylesToSgrs (SetAnsiStyle fg bg b f i u) = catMaybes
         [ Just ANSI.Reset
         , fmap (\(intensity, c) -> ANSI.SetColor ANSI.Foreground (convertIntensity intensity) (convertColor c)) fg
         , fmap (\(intensity, c) -> ANSI.SetColor ANSI.Background (convertIntensity intensity) (convertColor c)) bg
         , fmap (\_              -> ANSI.SetConsoleIntensity ANSI.BoldIntensity) b
+        , fmap (\_              -> ANSI.SetConsoleIntensity ANSI.FaintIntensity) f
         , fmap (\_              -> ANSI.SetItalicized True) i
         , fmap (\_              -> ANSI.SetUnderlining ANSI.SingleUnderline) u
         ]
