@@ -142,6 +142,10 @@ underlined = mempty { ansiUnderlining = Just Underlined }
 --
 -- >>> render (annotate bold ("bold" <+> annotate faint "faint" <+> "bold"))
 -- \e[0;1mbold \e[0;2mfaint\e[0;1m bold\e[0m
+-- >>> render (annotate faint ("faint" <+> annotate bold "bold" <+> "faint"))
+-- \e[0;2mfaint \e[0;1mbold\e[0;2m faint\e[0m
+-- >>> render (annotate (faint <> colorDull Green <> bgColor Black <> italicized <> underlined) "styled")
+-- \e[0;32;100;2;3;4mstyled\e[0m
 --
 -- Run the above via @echo -e '...'@ in your terminal to see the coloring.
 renderLazy :: SimpleDocStream AnsiStyle -> TL.Text
@@ -304,6 +308,15 @@ instance Semigroup AnsiStyle where
 instance Monoid AnsiStyle where
     mempty = SetAnsiStyle Nothing Nothing Nothing Nothing Nothing Nothing
     mappend = (<>)
+
+-- $
+-- >>> let intensities = [mempty, bold, faint]
+-- >>> all (\(a, b, c) -> (a <> b) <> c == a <> (b <> c)) [(a, b, c) | a <- intensities, b <- intensities, c <- intensities]
+-- True
+-- >>> all (\a -> mempty <> a == a && a <> mempty == a) intensities
+-- True
+-- >>> bold <> faint == bold && faint <> bold == faint
+-- True
 
 styleToRawText :: AnsiStyle -> Text
 styleToRawText = T.pack . ANSI.setSGRCode . stylesToSgrs
