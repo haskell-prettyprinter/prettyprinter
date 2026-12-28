@@ -73,7 +73,7 @@ fromAnsiWlPprint = \doc -> case doc of
         in New.annotate (convertColor color) (go x)
     Old.Intensify intensity x -> case intensity of
         Ansi.BoldIntensity   -> New.annotate NewTerm.bold (go x)
-        Ansi.FaintIntensity  -> go x
+        Ansi.FaintIntensity  -> New.annotate NewTerm.faint (go x)
         Ansi.NormalIntensity -> go x
     Old.Italicize i x -> case i of
         False -> go x
@@ -105,10 +105,10 @@ toAnsiWlPprint = \doc -> case doc of
         convert (Just width) = New.AvailablePerLine width 1.0
     New.Nesting f -> Old.Nesting (go . f)
 
-    New.Annotated style x -> (convertFg . convertBg . convertBold . convertUnderlining) (go x)
+    New.Annotated style x -> (convertFg . convertBg . convertBold . convertFaint . convertUnderlining) (go x)
                                -- Italics are unsupported by ansi-wl-pprint so we skip them
       where
-        convertFg, convertBg, convertBold, convertUnderlining :: Old.Doc -> Old.Doc
+        convertFg, convertBg, convertBold, convertFaint, convertUnderlining :: Old.Doc -> Old.Doc
         convertFg = case NewTerm.ansiForeground style of
             Nothing -> id
             Just (intensity, color) -> convertColor True intensity color
@@ -118,6 +118,9 @@ toAnsiWlPprint = \doc -> case doc of
         convertBold = case NewTerm.ansiBold style of
             Nothing -> id
             Just NewTerm.Bold -> Old.bold
+        convertFaint = case NewTerm.ansiFaint style of
+            Nothing -> id
+            Just NewTerm.Faint -> Old.Intensify Ansi.FaintIntensity
         convertUnderlining = case NewTerm.ansiUnderlining style of
             Nothing -> id
             Just NewTerm.Underlined -> Old.underline

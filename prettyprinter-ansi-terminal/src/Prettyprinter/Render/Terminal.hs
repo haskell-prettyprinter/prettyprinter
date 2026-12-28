@@ -11,7 +11,7 @@ module Prettyprinter.Render.Terminal (
     bgColor, bgColorDull,
 
     -- ** Font style
-    bold, italicized, underlined,
+    bold, faint, italicized, underlined,
 
     -- ** Internal markers
     --
@@ -19,6 +19,7 @@ module Prettyprinter.Render.Terminal (
     -- the average use case, use 'bold', 'bgColorDull', etc.
     Intensity(..),
     Bold(..),
+    Faint(..),
     Underlined(..),
     Italicized(..),
 
